@@ -1,0 +1,10 @@
+build/
+.vs/
+*.user
+*.pfx
+*.p12
+*.key
+*.pem
+*.exe
+*.log
+rules.ini
