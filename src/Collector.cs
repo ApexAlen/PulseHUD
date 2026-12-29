@@ -9,14 +9,18 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
-class Collector
+class LocalEngine
 {
-    Sensors sensors = new Sensors();
+    Sensors sensors;
+    public volatile int samples;
+    public volatile bool paused;
+    public volatile bool framesLive;
+    public void Pause(bool pause){paused=pause;}
     Process pm;
     volatile int pid;
     public volatile int interval = 500;
     public volatile string status = "等待游戏帧数据";
-    public volatile string[] data = { "—", "—", "—", "—", "—" };
+    public volatile string[] data = Sensors.Empty();
     ManualResetEvent stop = new ManualResetEvent(false);
     Thread worker;
     public void Target(int id)
@@ -25,7 +29,7 @@ class Collector
         {
             pid = id;
             streams.Clear();
-            data = new[] { "—", "—", "—", "—", "—" };
+            var fresh=(string[])data.Clone();fresh[0]=fresh[1]="—";data=fresh;
         }
     }
     Dictionary<string, Samples> streams = new Dictionary<string, Samples>();
@@ -65,7 +69,7 @@ class Collector
                 Array.FindIndex(c, x => String.Equals(x, "msBetweenPresents", StringComparison.OrdinalIgnoreCase));
             return;
         }
-        if (frameColumn < 0 || c.Length <= frameColumn || !int.TryParse(c[1], out id) || id != pid ||
+        if (paused || pid==0 || frameColumn < 0 || c.Length <= frameColumn || !int.TryParse(c[1], out id) || id != pid ||
             !double.TryParse(c[frameColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out ms))
             return;
         lock (streams)
@@ -78,7 +82,7 @@ class Collector
             s.Add(clock.ElapsedMilliseconds, ms);
         }
     }
-    public void Start()
+    void StartFrames()
     {
         if (!Verified())
         {
@@ -108,53 +112,52 @@ class Collector
                 pm = null;
             }
         }
-        worker = new Thread(() =>
-                            {
-                                try
-                                {
-                                    while (!stop.WaitOne(0))
-                                    {
-                                        try
-                                        {
-                                            sensors.Poll();
-                                        }
-                                        catch
-                                        {
-                                        }
-                                        lock (streams)
-                                        {
-                                            var v = streams.Values.Select(x => x.Values(clock.ElapsedMilliseconds))
-                                                        .OrderByDescending(x => x[0])
-                                                        .FirstOrDefault();
-                                            var r = sensors.rows;
-                                            data = new[] { r[0], r[1], r[2],
-                                                           v == null || v[0] <= 0 ? "—" : v[0].ToString("0"),
-                                                           v == null || v[1] <= 0 ? "—" : v[1].ToString("0.0") };
-                                        }
-                                        if (pm != null && pm.HasExited)
-                                            status = "帧率采集已停止，请重启程序";
-                                        if (stop.WaitOne(interval))
-                                            break;
-                                    }
-                                }
-                                finally
-                                {
-                                    sensors.Close();
-                                }
-                            });
-        worker.IsBackground = true;
-        worker.Start();
     }
-    public void End()
+    public void Start(bool frameCapture=true)
+    {
+        worker=new Thread(()=>{
+            sensors=new Sensors();
+            long retry=0;
+            try{
+                while(!stop.WaitOne(0)){
+                    long start=clock.ElapsedMilliseconds;
+                    if(paused){if(pm!=null){StopFrames();retry=0;}stop.WaitOne(200);continue;}
+                    if(frameCapture && start>=retry && (pm==null||pm.HasExited)){
+                        if(pm!=null){pm.Dispose();pm=null;}
+                        status="等待游戏帧数据";StartFrames();retry=start+15000;
+                    }
+                    framesLive=pm!=null&&!pm.HasExited;
+                    if(pm!=null&&!framesLive)status="帧采集离线，15 秒内重试";
+                    string[] next;
+                    try{sensors.Poll();next=sensors.rows;}catch{next=Sensors.Empty();}
+                    lock(streams){
+                        var now=clock.ElapsedMilliseconds;
+                        var best=streams.Values.Select(x=>x.Values(now)).OrderByDescending(x=>x[0]).FirstOrDefault();
+                        foreach(var k in streams.Where(x=>x.Value.list.Count==0).Select(x=>x.Key).ToArray())streams.Remove(k);
+                        if(best!=null && best[0]>0){
+                            next[0]=best[0].ToString("0");
+                            if(best[1]>0)next[1]=best[1].ToString("0.0");
+                        }
+                        data=next;samples++;
+                    }
+                    stop.WaitOne((int)Math.Max(1,interval-(clock.ElapsedMilliseconds-start)));
+                }
+            }finally{StopFrames();sensors.Close();}
+        }){IsBackground=true,Name="Pulse HUD local sensors"};
+        worker.Start();
+    }    public void End()
     {
         stop.Set();
         if (worker != null)
-            worker.Join(1200);
+            worker.Join(5000);
+    }
+    void StopFrames(){
+        framesLive=false;
         try
         {
             if (pm != null && !pm.HasExited)
             {
-                using (var exit = Process.Start(Info("--terminate_existing_session"))) exit.WaitForExit(2000);
+                if(Verified()){using (var exit = Process.Start(Info("--terminate_existing_session"))) exit.WaitForExit(2000);}
                 if (!pm.WaitForExit(1500))
                     pm.Kill();
             }
@@ -162,5 +165,8 @@ class Collector
         catch
         {
         }
+        if(pm!=null){pm.Dispose();pm=null;}
     }
 }
+
+

@@ -31,10 +31,27 @@ partial class Hud
             {
                 main.rate.SelectedIndex = i;
                 main.Save();
-                main.rate.SelectedIndex = 0;
+                main.loading=true;main.rate.SelectedIndex = 0;
                 main.LoadRules();
                 ok = ok && main.rate.SelectedIndex == i && main.deny.Items.Contains("game.exe") &&
                      main.allow.Items.Contains("game.exe");
+            }
+                        main.All(false);ok &= !main.style.Any;
+            for(int i=0;i<15;i++){
+                main.fields[i].Checked=true;
+                ok &= main.style.show.Count(x=>x)==1 && main.style.show[i];
+                main.LoadRules();ok &=main.style.show[i];main.fields[i].Checked=false;
+            }
+            main.All(true);
+            foreach(int pos in Enumerable.Range(0,6)){
+                main.position.SelectedIndex=pos;
+                main.theme.SelectedIndex=pos%3;main.opacityBox.SelectedIndex=pos%4;main.sizeBox.SelectedIndex=pos%4;
+                main.Save();string before=main.Options();main.loading=true;main.position.SelectedIndex=0;main.All(false);main.LoadRules();
+                ok &=main.Options()==before&&main.style.position==pos;
+                foreach(int w in new[]{1024,1920,3840}){
+                    var screen=new Rectangle(-w,0,w,1080);var r=main.style.BoundsFor(screen);
+                    ok &=screen.Contains(r)&&(pos<3?r.Top==0:r.Bottom==1080);
+                }
             }
             File.Delete(main.file);
             Directory.Delete(Path.GetDirectoryName(main.file));
@@ -47,3 +64,4 @@ partial class Hud
     }
 }
 class Runner { [STAThread] static int Main(){return Hud.TestSuite();} }
+

@@ -26,7 +26,7 @@ partial class Hud : Form
     [DllImport("user32")]
     static extern bool IsIconic(IntPtr hwnd);
     Strip strip = new Strip();
-    Collector collector = new Collector();
+    LocalEngine collector = new LocalEngine();
     NotifyIcon tray = new NotifyIcon();
     CheckBox auto = new CheckBox(), enabled = new CheckBox();
     ComboBox rate = new ComboBox(), position = new ComboBox(), running = new ComboBox();
@@ -38,7 +38,7 @@ partial class Hud : Form
     int pid = -1;
     string exe = "", path = "";
     DateTime began;
-    long last, active = -1;
+    long active = -1,recheck;
     Stopwatch clock = Stopwatch.StartNew();
     Color accent = Color.FromArgb(99, 231, 196), panel = Color.FromArgb(32, 43, 59);
     T Place<T>(T c, int x, int y, int w, int h)
@@ -130,7 +130,7 @@ partial class Hud : Form
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             File.WriteAllLines(file, new[] { rate.SelectedIndex.ToString(), position.SelectedIndex.ToString(),
-                                             auto.Checked.ToString(), enabled.Checked.ToString() }
+                                             auto.Checked.ToString(), enabled.Checked.ToString(), Options() }
                                          .Concat(deny.Items.Cast<string>().Select(x => "-" + x))
                                          .Concat(allow.Items.Cast<string>().Select(x => "+" + x)));
         }
@@ -141,22 +141,22 @@ partial class Hud : Form
     }
     void LoadRules()
     {
-        if (!testing && File.Exists(file))
+        loading=true; if (!testing && File.Exists(file))
             try
             {
                 var a = File.ReadAllLines(file);
                 rate.SelectedIndex = Math.Max(0, Math.Min(rate.Items.Count - 1, int.Parse(a[0])));
-                position.SelectedIndex = Math.Max(0, Math.Min(2, int.Parse(a[1])));
+                position.SelectedIndex = Math.Max(0, Math.Min(5, int.Parse(a[1])));
                 auto.Checked = bool.Parse(a[2]);
                 enabled.Checked = bool.Parse(a[3]);
                 foreach (string line in a.Skip(4))
-                    if (line.Length > 1)
+                    if(line.StartsWith("@"))ReadStyle(line);else if (line.Length > 1)
                         Add(line[0] == '-' ? deny : allow, line.Substring(1));
             }
             catch
             {
             }
-        loading = false;
+        ApplyStyle();loading = false;
         collector.interval = int.Parse(rate.Text.Split(' ')[0]);
     }
     void Processes()
@@ -185,39 +185,17 @@ partial class Hud : Form
         BackColor = Color.FromArgb(15, 22, 33);
         Font = new Font("Microsoft YaHei UI", 14, FontStyle.Regular, GraphicsUnit.Pixel);
         AutoScaleMode = AutoScaleMode.None;
-        ClientSize = new Size(752, 588);
+        ClientSize = new Size(958,636);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
-        Caption("Pulse HUD   v" + Application.ProductVersion, 28, 14, 390, 26).ForeColor = accent;
-        Place(enabled, 493, 23, 110, 29).Text = "启用横条";
-        enabled.Checked = true;
-        Place(auto, 605, 23, 130, 29).Text = "自动识别游戏";
-        auto.Checked = true;
-        state = Caption("等待游戏进入前台", 30, 65, 690, 16);
-        details = Caption("排除名单优先生效，普通应用默认隐藏。", 30, 96, 690, 13);
-        details.ForeColor = Color.LightSteelBlue;
-        Caption("数据刷新", 30, 146, 82, 14);
-        Combo(rate, 115, 147, 155, new[] { "100 ms", "250 ms", "500 ms", "1000 ms", "2000 ms" });
-        rate.SelectedIndex = 2;
-        Caption("横条位置", 386, 146, 90, 14);
-        Combo(position, 475, 147, 247, new[] { "顶部居中", "顶部靠左", "顶部靠右" });
-        Caption("运行中的应用", 30, 211, 115, 14);
-        Combo(running, 154, 212, 437, new string[0]);
-        Btn("刷新列表", 602, 208, 120, Processes);
-        Rules(deny, 30, "排除应用   /   始终隐藏");
-        Rules(allow, 388, "指定游戏   /   手动补充");
-        Caption("按 EXE 文件名匹配  ·  设置自动保存  ·  最小化到托盘", 30, 531, 506, 13).ForeColor =
-            Color.LightSteelBlue;
-        var hide = Btn("后台运行", 571, 528, 151, () => Hide());
-        hide.BackColor = accent;
-        hide.ForeColor = BackColor;
+        LayoutPages();
         LoadRules();
         if (test)
             return;
         Processes();
-        rate.SelectedIndexChanged += (o, e) => Save();
-        position.SelectedIndexChanged += (o, e) => Save();
+        
+        
         auto.CheckedChanged += (o, e) => Save();
         enabled.CheckedChanged += (o, e) => Save();
         tray.Icon = Icon;
@@ -226,7 +204,7 @@ partial class Hud : Form
         tray.ContextMenu = new ContextMenu(
             new[] { new MenuItem("打开主窗口", (o, e) => Restore()),
                     new MenuItem("启用 / 暂停   Ctrl+Alt+F8", (o, e) => enabled.Checked = !enabled.Checked),
-                    new MenuItem("退出", (o, e) => Close()) });
+                    new MenuItem("退出", (o, e) => ExitApp()) });
         tray.Visible = true;
         Resize += (o, e) =>
         {
@@ -241,12 +219,14 @@ partial class Hud : Form
         timer.Start();
         FormClosing += (o, e) =>
         {
+            if(!quit&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();return;}
             timer.Stop();
             strip.Dispose();
             tray.Dispose();
             collector.End();
         };
     }
+    void ExitApp(){quit=true;Close();}
     void Restore()
     {
         Show();
@@ -262,10 +242,10 @@ partial class Hud : Form
                 enabled.Checked = !enabled.Checked;
                 break;
             case 11:
-                position.SelectedIndex = (position.SelectedIndex + 1) % 3;
+                position.SelectedIndex = (position.SelectedIndex + 1) % 6;
                 break;
             case 12:
-                Close();
+                ExitApp();
                 break;
             }
         base.WndProc(ref m);
@@ -311,7 +291,7 @@ partial class Hud : Form
                                "spotify" };
     string Match(string name, string full, bool fullscreen, bool frames)
     {
-        if (!enabled.Checked || name == "" || deny.Items.Contains(name))
+        if (name == "" || deny.Items.Contains(name))
             return "";
         if (allow.Items.Contains(name))
             return "指定游戏";
@@ -329,10 +309,22 @@ partial class Hud : Form
         int id;
         GetWindowThreadProcessId(h, out id);
         long now = clock.ElapsedMilliseconds;
+        if(collector.paused){
+            if(Visible&&state.Text!="采集已暂停"){
+                state.Text="采集已暂停";details.Text="点击恢复采集以继续监控。";
+                preview.values=Sensors.Empty();preview.Invalidate();foreach(var label in readings)label.Text="—";
+            }
+            return;
+        }
+        bool own=id==self;
+        if(own&&matched&&pid>0&&!deny.Items.Contains(exe)){
+            if(recheck>now)id=pid;else{recheck=now+1000;
+            try{using(var game=Process.GetProcessById(pid))if(!game.HasExited&&game.StartTime==began)id=pid;}catch{}}
+        }
         if (pid != id)
         {
             strip.Hide();
-            pid = id;
+            pid = id;matched=false;
             exe = path = "";
             began = DateTime.MinValue;
             active = -1;
@@ -348,11 +340,11 @@ partial class Hud : Form
             catch
             {
             }
-            collector.Target(deny.Items.Contains(exe) ? 0 : id);
+            collector.Target(deny.Items.Contains(exe)||id==self ? 0 : id);
         }
         var d = collector.data;
         double fps;
-        if (double.TryParse(d[3], out fps) && fps >= 12)
+        if (double.TryParse(d[0], out fps) && fps >= 12)
         {
             if (active < 0)
                 active = now;
@@ -364,29 +356,10 @@ partial class Hud : Form
         bool full =
             GetClientRect(h, out client) && client.Width >= rect.Width * .98 && client.Height >= rect.Height * .98;
         string reason = Match(exe, path, full, active >= 0 && now - active >= 1200);
-        if (reason == "" || IsIconic(h) || id == self)
-        {
-            if (strip.Visible)
-                strip.Hide();
-        }
-        else if (!strip.Visible || strip.data != d || last != position.SelectedIndex)
-        {
-            strip.Display(rect, position.SelectedIndex, d, began);
-            last = position.SelectedIndex;
-        }
-        if (Visible)
-        {
-            state.Text = !enabled.Checked           ? "横条已暂停"
-                         : strip.Visible            ? "正在显示   ·   " + exe + "   /   " + reason
-                         : deny.Items.Contains(exe) ? "已排除   ·   " + exe
-                                                    : "等待匹配游戏   ·   " + exe;
-            details.Text = collector.status.StartsWith("等待")
-                               ? "排除优先   ·   自动识别依据游戏目录、窗口大小和持续提交的帧。"
-                               : collector.status;
-        }
-    }
-
-    [STAThread]
+        if(!own)matched=reason!="";
+        if(own||!enabled.Checked||IsIconic(h))reason="";
+        UpdateLive(d,now,rect,reason);
+    }    [STAThread]
     static void Main(string[] args)
     {
         bool first;
@@ -416,4 +389,6 @@ partial class Hud : Form
         }
     }
 }
+
+
 

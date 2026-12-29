@@ -31,7 +31,8 @@ class Sensors
     IntPtr ctx;
     int count;
     long prev, total;
-    public volatile string[] rows = new string[] { "—", "—", "—" };
+    public volatile string[] rows = Empty();
+    public static string[] Empty(){return Enumerable.Repeat("—",15).ToArray();}
     public Sensors()
     {
         try
@@ -56,7 +57,8 @@ class Sensors
     }
     public void Poll()
     {
-        string gpu = "—", temp = "—", volt = "—", freq = "—", usage = "—", ram = "—";
+        var values = Empty();
+        string temp = "—", volt = "—", freq = "—", usage = "—";
         try
         {
             for (int i = 0; i < count; i++)
@@ -65,8 +67,7 @@ class Sensors
                 d[0] = d.Length * 4;
                 if (ADL2_New_QueryPMLogData_Get(ctx, i, d) != 0 || d[3] == 0)
                     continue;
-                gpu = Read(d, 19, "%") + "    " + Read(d, 8, "°C") + "    " + Read(d, 1, "MHz") + "    " +
-                      Read(d, 21, "V");
+                values[2]=Read(d,19,"%"); values[3]=Read(d,8,"°C"); values[4]=Read(d,1,"MHz"); values[5]=Read(d,21,"V");
                 break;
             }
         }
@@ -87,8 +88,11 @@ class Sensors
         ulong[] m = new ulong[8];
         m[0] = 64;
         if (GlobalMemoryStatusEx(m))
-            ram = String.Format("{0:F1} / {1:F1} GiB      {2} %", (m[1] - m[2]) / 1073741824.0, m[1] / 1073741824.0,
-                                m[0] >> 32);
+            {
+            values[10]=((m[1]-m[2])/1073741824.0).ToString("F1")+" GiB";
+            values[11]=(m[1]/1073741824.0).ToString("F1")+" GiB";
+            values[12]=(m[0]>>32)+" %";
+        }
         try
         {
             using (var mm = MemoryMappedFile.OpenExisting(
@@ -119,7 +123,7 @@ class Sensors
         catch
         {
         }
-        rows = new[] { gpu, usage + "    " + temp + "    " + freq + "    " + volt, ram };
+        values[6]=usage; values[7]=temp; values[8]=freq; values[9]=volt; rows=values;
     }
     static string Label(MemoryMappedViewAccessor a, long b)
     {
@@ -128,3 +132,4 @@ class Sensors
         return System.Text.Encoding.ASCII.GetString(buf).Split('\0')[0];
     }
 }
+

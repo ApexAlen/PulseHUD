@@ -1,4 +1,4 @@
-﻿#define Ver "1.0.2"
+﻿#define Ver "1.1.0"
 [Setup]
 LicenseFile=..\LICENSE
 SetupIconFile=..\assets\PulseHUD.ico
@@ -40,5 +40,6 @@ Name: "{autoprograms}\Pulse HUD"; Filename: "{app}\PulseHUD.exe"
 Name: "{autodesktop}\Pulse HUD"; Filename: "{app}\PulseHUD.exe"; Tasks: desktopicon
 [Run]
 Filename: "{app}\PulseHUD.exe"; Description: "运行 Pulse HUD"; Flags: nowait postinstall skipifsilent unchecked
+
 
 
