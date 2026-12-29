@@ -1,4 +1,34 @@
-<p align="center"><img src="docs/icon.png" alt="Pulse HUD" width="88"></p>
+<p align="center">
+  <img src="docs/icon.png" width="110">
+</p>
+
+<h1 align="center">Pulse HUD</h1>
+
+<p align="center">
+  一款专注于游戏场景的 Windows 性能监控工具
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/github/v/release/ApexAlen/PulseHUD?style=flat-square&color=00C896">
+  <img src="https://img.shields.io/github/downloads/ApexAlen/PulseHUD/total?style=flat-square&color=blue">
+  <img src="https://img.shields.io/github/stars/ApexAlen/PulseHUD?style=flat-square">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square">
+  <img src="https://img.shields.io/badge/License-Noncommercial-orange?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="https://github.com/ApexAlen/PulseHUD/releases/latest">
+    <b>📥 下载最新版本</b>
+  </a>
+  ·
+  <a href="https://github.com/ApexAlen/PulseHUD/issues">
+    问题反馈
+  </a>
+  ·
+  <a href="CHANGELOG.md">
+    更新日志
+  </a>
+</p>
 
 # Pulse HUD
 
