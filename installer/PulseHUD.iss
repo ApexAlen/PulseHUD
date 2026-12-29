@@ -1,4 +1,4 @@
-﻿#define Ver "1.1.0"
+﻿#define Ver "2.3.0"
 [Setup]
 LicenseFile=..\LICENSE
 SetupIconFile=..\assets\PulseHUD.ico
@@ -23,16 +23,17 @@ OutputBaseFilename=PulseHUD-{#Ver}-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\PulseHUD.exe
-AppMutex=PulseHUD7900Mutex
+CloseApplications=no
 SetupLogging=no
 [Languages]
 Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 [Files]
+Source: "..\build\PulseHUD.exe"; DestName: "UpgradeCheck.exe"; Flags: dontcopy
 Source: "..\build\PulseHUD.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\PresentMon.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\vendor\PresentMon-License.txt"; DestDir: "{app}"
+Source: "..\vendor\*"; DestDir: "{app}"
 Source: "..\LICENSE"; DestDir: "{app}"
 Source: "..\docs\使用说明.txt"; DestDir: "{app}"
 [Icons]
@@ -43,3 +44,21 @@ Filename: "{app}\PulseHUD.exe"; Description: "运行 Pulse HUD"; Flags: nowait p
 
 
 
+
+
+
+
+
+[UninstallRun]
+Filename: "{app}\PulseHUD.exe"; Parameters: "--remove-startup"; Flags: runhidden waituntilterminated skipifdoesntexist
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  ExtractTemporaryFile('UpgradeCheck.exe');
+  if not Exec(ExpandConstant('{tmp}\UpgradeCheck.exe'), '--prepare-upgrade "' + ExpandConstant('{app}\PulseHUD.exe') + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    Result := '无法结束旧版 Pulse HUD，本次尚未替换应用文件。请重试。';
+end;

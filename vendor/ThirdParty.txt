@@ -1,0 +1,6 @@
+Pulse HUD 2.0.0 third-party components
+Intel PresentMon 2.6.1 https://github.com/GameTechDev/PresentMon (PresentMon-License.txt)
+RyzenSMU.bin from https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/master/Resources/PawnIo
+PawnIO modules https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.11
+See PawnIO-LGPL.txt and accompanying PawnIO.Modules-0.2.11.zip. This module is loaded separately. Replacement, modification and reverse engineering for debugging modifications to LGPL components are permitted under the applicable license. PawnIO driver is separate.
+Rust dependencies and licenses are listed in Rust-Licenses.txt and Cargo.lock.

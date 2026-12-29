@@ -1,18 +1,9 @@
-# GitHub 仓库资料
+# Windows 构建与发布
 
-## 仓库名称
+按 [README](../README.md) 配置 Rust GNU 和 MinGW-w64，安装提供 ChineseSimplified.isl 的 Inno Setup，将 ISCC.exe 加入 PATH。使用 PowerShell 7 运行以下命令。
 
-PulseHUD
+```powershell
+./build.ps1
+```
 
-## Description
-
-仅限非商业使用，禁止 Claude / Claude Code 处理代码。Windows 游戏性能监控工具，在屏幕顶部一行显示 FPS、1% Low、CPU/GPU 温度与频率、内存占用和游戏时长。支持自动识别游戏、按 EXE 排除应用和自定义刷新间隔。
-
-## Topics
-
-windows, csharp, winforms, gaming, game-overlay, fps-counter, frametime, hardware-monitoring, presentmon, amd-radeon
-
-## License
-
-Custom · Pulse HUD Noncommercial License 1.0 · No Claude or Claude Code · Copyright (c) 2026 Pulse HUD contributors
-
+输出位于 build 目录。默认构建不签名。公开发布前核对版本、第三方许可、安装包与便携包内容，检查 SHA-256。不要上传个人配置、历史报告、测试日志或签名私钥。
