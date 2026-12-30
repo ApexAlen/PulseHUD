@@ -1,11 +1,15 @@
 #![windows_subsystem = "windows"]
 mod config;
 mod engine;
+mod history;
 mod report;
 mod sensors;
 mod startup;
+mod trace;
+mod update;
 mod upgrade;
 mod view;
+mod wddm;
 use config::*;
 use sensors::{ft, wide};
 use std::{
@@ -22,8 +26,29 @@ use windows_sys::Win32::{
     System::{LibraryLoader::*, SystemInformation::*, Threading::*},
     UI::{Controls::Dialogs::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
+static UI: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn wake() {
+    let win = UI.load(Relaxed) as HWND;
+    if !win.is_null() {
+        unsafe {
+            PostMessageW(win, WM_APP + 5, 0, 0);
+        }
+    }
+}
+unsafe extern "system" fn foreground(
+    _: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK,
+    _: u32,
+    _: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    wake()
+}
 const TRAY: u32 = WM_APP + 1;
 const ACT: u32 = WM_APP + 2;
+const REFRESH: u32 = WM_APP + 5;
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 struct Session {
     handle: HANDLE,
@@ -47,6 +72,7 @@ struct App {
     rules: bool,
     stats_tab: bool,
     startup: startup::Startup,
+    updates: update::Updates,
     history: report::History,
     session: Option<Session>,
     page: [usize; 2],
@@ -62,6 +88,8 @@ struct App {
     seq: u64,
     lastsec: u64,
     visible: bool,
+    hud_rect: Option<(i32, i32, i32, i32, u8)>,
+    painted: Vec<String>,
     dirty: bool,
     prior: RECT,
 }
@@ -135,7 +163,7 @@ unsafe fn tray(win: HWND, op: u32) {
     n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     n.hIcon = LoadIconW(GetModuleHandleW(null()), 1 as _);
     n.uCallbackMessage = TRAY;
-    let w = wide("Pulse HUD 2.3  ·  双击打开");
+    let w = wide("Pulse HUD 3.0.0  ·  双击打开");
     n.szTip[..w.len()].copy_from_slice(&w);
     Shell_NotifyIconW(op, &n);
 }
@@ -151,7 +179,7 @@ unsafe fn screen(h: HWND) -> RECT {
 impl App {
     unsafe fn action(&mut self, id: usize) {
         match id {
-            0..=18 => self.cfg.fields[id] ^= true,
+            0..=20 => self.cfg.fields[id] ^= true,
             30 | 31 | 35 => {
                 self.rules = id == 31;
                 self.stats_tab = id == 35;
@@ -159,7 +187,7 @@ impl App {
             36 => self.history.index = self.history.index.saturating_sub(1),
             37 => {
                 self.history.index =
-                    (self.history.index + 1).min(self.history.rows.len().saturating_sub(1))
+                    (self.history.index + 1).min(self.history.len().saturating_sub(1))
             }
             200 => {
                 self.history.managing = true;
@@ -169,14 +197,14 @@ impl App {
             202 => self.history.page = self.history.page.saturating_sub(1),
             203 => {
                 self.history.page =
-                    (self.history.page + 1).min(self.history.rows.len().saturating_sub(1) / 8)
+                    (self.history.page + 1).min(self.history.len().saturating_sub(1) / 8)
             }
             204 => {
                 self.history.save();
             }
             210..=217 => {
                 let i = self.history.page * 8 + id - 210;
-                if i < self.history.rows.len() {
+                if i < self.history.len() {
                     self.history.index = i;
                     self.history.managing = false;
                 }
@@ -188,7 +216,7 @@ impl App {
                     Some(self.history.page * 8 + id - 220)
                 };
                 let msg = if let Some(k) = i {
-                    let Some(row) = self.history.rows.get(k) else {
+                    let Some(row) = self.history.rows(k, 1).into_iter().next() else {
                         return;
                     };
                     format!(
@@ -198,7 +226,7 @@ impl App {
                 } else {
                     format!(
                         "清空全部 {} 条游戏记录？\n删除后无法撤销。",
-                        self.history.rows.len()
+                        self.history.len()
                     )
                 };
                 if MessageBoxW(
@@ -225,6 +253,31 @@ impl App {
                     None => "query",
                 });
             }
+            82 => {
+                self.cfg.mode = (self.cfg.mode + 1) % 3;
+            }
+            83 => {
+                if self.session.is_none() {
+                    let cards = wddm::list();
+                    let mut choices = vec!["自动匹配游戏的 3D 引擎".to_owned()];
+                    for c in &cards {
+                        choices.push(format!("{} · PCI {:?}", c.name, c.pci.unwrap_or_default()));
+                    }
+                    if let Some(k) = menu(self.win, &choices) {
+                        self.cfg.gpu = if k == 0 { 0 } else { cards[k - 1].id };
+                    }
+                } else {
+                    MessageBoxW(
+                        self.win,
+                        wide("请在本局结束后切换显卡，避免报告混入其他设备数据。").as_ptr(),
+                        wide("Pulse HUD").as_ptr(),
+                        MB_OK,
+                    );
+                }
+            }
+            84 => self.updates.start(false),
+            85 => self.cfg.updates ^= true,
+            86 => self.updates.start(true),
             81 => self.startup.start("query"),
             32 => self.cfg.enabled ^= true,
             33 => self.cfg.auto ^= true,
@@ -260,6 +313,7 @@ impl App {
             }
             60 => {
                 self.engine.pause.fetch_xor(true, Relaxed);
+                self.engine.wake();
                 self.engine.target(0);
             }
             61 => {
@@ -310,14 +364,25 @@ impl App {
             }
             _ => return,
         }
-        if matches!(id,0..=18|32..=53|70..=73|100..=116) {
+        if matches!(id,0..=20|32..=53|70..=73|82..=83|85|100..=116) {
             self.saved = self.cfg.save();
         }
+
         self.engine.interval.store(RATES[self.cfg.rate], Relaxed);
+        self.engine.mode.store(self.cfg.mode as u32, Relaxed);
+        self.engine.gpu.store(self.cfg.gpu, Relaxed);
+        if matches!(id, 44 | 82 | 83) {
+            self.engine.wake();
+        }
         self.dirty = true;
         self.tick();
     }
     unsafe fn tick(&mut self) {
+        if self.session.is_none() {
+            let pending = self.updates.pending.is_some();
+            self.updates.poll(self.win);
+            self.dirty |= pending != self.updates.pending.is_some();
+        }
         if let Some(error) = self.startup.poll() {
             self.dirty = true;
             if error {
@@ -341,6 +406,9 @@ impl App {
         if let Some(session) = &mut self.session {
             let ended = WaitForSingleObject(session.handle, 0) != WAIT_TIMEOUT;
             if ended || self.cfg.blocked(&self.exe) {
+                if ended {
+                    self.engine.finish();
+                }
                 self.engine.target(0);
                 let record = self.engine.recording.lock().unwrap().take();
                 if ended {
@@ -377,16 +445,24 @@ impl App {
             self.active = None;
             self.dirty = true;
         }
-        let target = if paused || self.cfg.blocked(&self.exe) || id == GetCurrentProcessId() {
-            0
-        } else {
-            id
-        };
-        self.engine.target(target);
         let mut client = zeroed();
         let full = GetClientRect(p, &mut client) != 0
             && client.right >= self.sw * 98 / 100
             && client.bottom >= (r.bottom - r.top) * 98 / 100;
+        let target = if paused
+            || self.cfg.blocked(&self.exe)
+            || id == GetCurrentProcessId()
+            || (!self.matched && !self.cfg.game(&self.exe, &self.path, full, true))
+        {
+            0
+        } else {
+            id
+        };
+        let preview = IsWindowVisible(self.win) != 0 && !self.rules && !self.stats_tab;
+        if self.engine.preview.swap(preview, Relaxed) != preview {
+            self.engine.wake();
+        }
+        self.engine.target(target);
         let sample = self.engine.last.lock().unwrap();
         let fresh = self.dirty
             || self.seq != sample.seq
@@ -399,6 +475,11 @@ impl App {
             self.seq = sample.seq;
             self.lastsec = now;
             self.data.clone_from(&sample.data);
+            if sample.sampled.elapsed().as_millis()
+                > u128::from(RATES[self.cfg.rate].max(1000)) * 2 + 500
+            {
+                self.data.fill("—".into());
+            }
             if sample.pid != id || target == 0 {
                 self.data[0] = "—".into();
                 self.data[1] = "—".into();
@@ -438,14 +519,16 @@ impl App {
                     start: Instant::now(),
                     window: p,
                 });
-                *self.engine.recording.lock().unwrap() = Some(report::Stats::default());
+                *self.engine.recording.lock().unwrap() = Some(report::Stats::begin());
             }
         }
         let visible =
             self.matched && !paused && self.cfg.enabled && self.cfg.fields.contains(&true);
+        let controls_changed = self.dirty;
         if !fresh && visible == self.visible {
             return;
         }
+        let redraw = self.dirty || !self.stats_tab && !self.rules;
         self.dirty = false;
         self.prior = r;
         if !self.matched {
@@ -469,10 +552,12 @@ impl App {
             format!(
                 "{}   /   {}   /   {}",
                 sample.status,
-                if sample.pm {
-                    "帧采集在线"
+                if target == 0 {
+                    "帧采集待机"
+                } else if sample.pm {
+                    "应用提交"
                 } else {
-                    "帧采集离线"
+                    "ETW 不可用"
                 },
                 if self.matched {
                     &self.exe
@@ -485,22 +570,45 @@ impl App {
         if visible && !self.hud.is_null() {
             let (w, h) = bar_size(&self.cfg, &self.data, self.sw);
             let (x, y) = self.cfg.offset(self.sw, r.bottom - r.top, w, h);
-            SetLayeredWindowAttributes(self.hud, 0, self.cfg.opacity(), LWA_ALPHA);
-            SetWindowPos(
-                self.hud,
-                HWND_TOPMOST,
-                r.left + x,
-                r.top + y,
-                w,
-                h,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-            InvalidateRect(self.hud, null(), 0);
+            let geom = (r.left + x, r.top + y, w, h, self.cfg.opacity());
+            let move_hud = !self.visible || self.hud_rect != Some(geom) || controls_changed;
+            if move_hud {
+                self.hud_rect = Some(geom);
+                SetLayeredWindowAttributes(self.hud, 0, self.cfg.opacity(), LWA_ALPHA);
+                SetWindowPos(
+                    self.hud,
+                    HWND_TOPMOST,
+                    r.left + x,
+                    r.top + y,
+                    w,
+                    h,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+            if move_hud
+                || self
+                    .cfg
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .any(|(i, on)| *on && self.painted.get(i) != self.data.get(i))
+            {
+                self.painted.clone_from(&self.data);
+                InvalidateRect(self.hud, null(), 0);
+            }
         } else if self.visible && !self.hud.is_null() {
             ShowWindow(self.hud, SW_HIDE);
         }
         self.visible = visible;
-        if IsWindowVisible(self.win) != 0 {
+        let preview_due = match self.cfg.mode {
+            1 => self.seq % 2 == 0,
+            2 => self.seq % 4 == 0,
+            _ => true,
+        };
+        if redraw
+            && (controls_changed || preview_due || self.session.is_none())
+            && IsWindowVisible(self.win) != 0
+        {
             InvalidateRect(self.win, null(), 0);
         }
     }
@@ -522,6 +630,16 @@ unsafe fn paint(app: &mut App, h: HWND, dc: HDC, r: RECT) {
 unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if msg == WM_ACTIVATE && w & 65535 != 0 {
         PostMessageW(h, ACT, 81, 0);
+    }
+    if msg == WM_DISPLAYCHANGE || msg == WM_POWERBROADCAST && matches!(w, 7 | 18) {
+        APP.with(|cell| {
+            if let Ok(g) = cell.try_borrow() {
+                if let Some(a) = g.as_ref() {
+                    a.engine.reset.store(true, Relaxed);
+                    a.engine.wake();
+                }
+            }
+        });
     }
     if msg == WM_ERASEBKGND {
         return 1;
@@ -581,11 +699,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
         }
         return 0;
     }
-    if matches!(msg, WM_TIMER | WM_LBUTTONUP | ACT) {
+    if matches!(msg, REFRESH | WM_TIMER | WM_LBUTTONUP | ACT) {
         APP.with(|cell| {
             if let Ok(mut guard) = cell.try_borrow_mut() {
                 if let Some(a) = guard.as_mut() {
-                    if msg == WM_TIMER {
+                    if msg == WM_TIMER || msg == REFRESH {
                         a.tick()
                     } else if msg == ACT {
                         a.action(w)
@@ -625,14 +743,18 @@ fn main() {
         }
         let silent = option == "--tray";
         SetProcessDPIAware();
-        let mutex = CreateMutexW(null(), 0, wide("PulseHUD7900Mutex").as_ptr());
+        let mutex = CreateMutexW(
+            null(),
+            0,
+            wide(option_env!("PULSE_TEST_MUTEX").unwrap_or("PulseHUD7900Mutex")).as_ptr(),
+        );
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if silent {
                 return;
             }
             let existing = FindWindowW(
                 wide("PulseHUD2Native").as_ptr(),
-                wide("Pulse HUD 2.3  ·  本地性能监控").as_ptr(),
+                wide("Pulse HUD 3.0.0  ·  本地性能监控").as_ptr(),
             );
             if !existing.is_null() {
                 PostMessageW(existing, ACT, 63, 0);
@@ -664,7 +786,7 @@ fn main() {
         let win = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("Pulse HUD 2.3  ·  本地性能监控").as_ptr(),
+            wide("Pulse HUD 3.0.0  ·  本地性能监控").as_ptr(),
             style,
             (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
             ((GetSystemMetrics(SM_CYSCREEN) - h) / 2).max(0),
@@ -695,16 +817,22 @@ fn main() {
         let cfg = Config::load();
         let engine = engine::Engine::new();
         engine.interval.store(RATES[cfg.rate], Relaxed);
+        engine.mode.store(cfg.mode as u32, Relaxed);
+        engine.gpu.store(cfg.gpu, Relaxed);
+        if cfg.updates {
+            PostMessageW(win, ACT, 86, 0);
+        }
         let app = App {
             win,
             hud,
             cfg,
             engine: engine.clone(),
             hits: vec![],
-            data: vec!["—".into(); 19],
+            data: vec!["—".into(); 21],
             rules: false,
             stats_tab: false,
             startup: Default::default(),
+            updates: Default::default(),
             history: report::History::load(),
             session: None,
             page: [0; 2],
@@ -720,6 +848,8 @@ fn main() {
             seq: 0,
             lastsec: 0,
             visible: false,
+            hud_rect: None,
+            painted: vec![],
             dirty: true,
             prior: zeroed(),
         };
@@ -727,9 +857,21 @@ fn main() {
         let worker = engine.start();
         tray(win, NIM_ADD);
         for i in 1..=3 {
-            RegisterHotKey(win, i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 118 + i as u32);
+            if option_env!("PULSE_TEST_MUTEX").is_none() {
+                RegisterHotKey(win, i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 118 + i as u32);
+            }
         }
-        SetTimer(win, 1, 40, None);
+        UI.store(win as usize, Relaxed);
+        let hook = windows_sys::Win32::UI::Accessibility::SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            null_mut(),
+            Some(foreground),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+        SetTimer(win, 1, if hook.is_null() { 200 } else { 500 }, None);
         PostMessageW(win, ACT, 81, 0);
         if !silent {
             ShowWindow(win, SW_SHOW);
@@ -739,11 +881,16 @@ fn main() {
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
+        UI.store(0, Relaxed);
+        if !hook.is_null() {
+            windows_sys::Win32::UI::Accessibility::UnhookWinEvent(hook);
+        }
         KillTimer(win, 1);
         tray(win, NIM_DELETE);
         DestroyWindow(hud);
         DestroyWindow(win);
         engine.stop.store(true, Relaxed);
+        engine.wake();
         let _ = worker.join();
         CloseHandle(mutex);
     }
@@ -754,8 +901,8 @@ mod checks {
     #[test]
     fn fields() {
         let mut cfg = Config::default();
-        let data = vec!["—".into(); 19];
-        for i in 0..19 {
+        let data = vec!["—".into(); 21];
+        for i in 0..21 {
             cfg.fields.fill(false);
             cfg.fields[i] = true;
             for pos in 0..6 {
@@ -773,7 +920,7 @@ mod checks {
                 return;
             };
             let line = std::fs::read_to_string(input).unwrap();
-            let d: Vec<_> = line
+            let mut d: Vec<_> = line
                 .lines()
                 .last()
                 .unwrap()
@@ -781,7 +928,8 @@ mod checks {
                 .skip(4)
                 .map(String::from)
                 .collect();
-            assert_eq!(d.len(), 19);
+            assert!(matches!(d.len(), 19 | 21));
+            d.resize(21, "—".to_owned());
             let mut a = App {
                 win: null_mut(),
                 hud: null_mut(),
@@ -792,6 +940,7 @@ mod checks {
                 rules: false,
                 stats_tab: false,
                 startup: Default::default(),
+                updates: Default::default(),
                 history: report::History::load(),
                 session: None,
                 page: [0; 2],
@@ -807,6 +956,8 @@ mod checks {
                 seq: 0,
                 lastsec: 0,
                 visible: false,
+                hud_rect: None,
+                painted: vec![],
                 dirty: true,
                 prior: zeroed(),
             };
@@ -845,9 +996,9 @@ mod checks {
                 let mut stats = report::Stats::default();
                 stats.hardware(&a.data);
                 for _ in 0..999 {
-                    stats.frame("test", 8.)
+                    stats.frame(1, 8.)
                 }
-                stats.frame("test", 40.);
+                stats.frame(1, 40.);
                 *a.engine.recording.lock().unwrap() = Some(stats);
                 a.tick();
                 assert!(a.visible && a.matched);
@@ -855,8 +1006,8 @@ mod checks {
                 child.wait().unwrap();
                 a.tick();
                 assert!(!a.visible && a.session.is_none() && a.stats_tab);
-                assert_eq!(a.history.rows, report::History::load().rows);
-                assert!(a.history.rows[0].contains("ping.exe"));
+                assert_eq!(a.history.rows(0, 1), report::History::load().rows(0, 1));
+                assert!(a.history.rows(0, 1)[0].contains("ping.exe"));
                 a.data = line
                     .lines()
                     .last()
@@ -870,6 +1021,7 @@ mod checks {
                 a.cfg.auto = true;
                 a.status = "界面预览   /   自启动开关示例".into();
             }
+            a.startup.enabled = Some(false);
             a.draw(m);
             GdiFlush();
             let mut bytes = vec![66u8, 77];
@@ -900,5 +1052,74 @@ mod checks {
             DeleteDC(m);
             ReleaseDC(null_mut(), dc);
         }
+    }
+}
+#[cfg(test)]
+#[test]
+#[ignore]
+fn tray_smoke() {
+    use std::{os::windows::io::AsRawHandle, process::Command, thread};
+    use windows_sys::Win32::System::ProcessStatus::*;
+    let dir = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let run = dir.join("isolated");
+    std::fs::create_dir_all(&run).unwrap();
+    let file = run.join("PulseHUD.exe");
+    std::fs::copy(dir.join("PulseHUD.exe"), &file).unwrap();
+    let mut app = Command::new(file)
+        .current_dir(&run)
+        .arg("--tray")
+        .spawn()
+        .unwrap();
+    unsafe {
+        thread::sleep(Duration::from_secs(3));
+        let w = FindWindowW(
+            wide("PulseHUD2Native").as_ptr(),
+            wide("Pulse HUD 3.0.0  ·  本地性能监控").as_ptr(),
+        );
+        let mut pid = 0;
+        GetWindowThreadProcessId(w, &mut pid);
+        if pid != app.id() {
+            let _ = app.kill();
+            panic!("No test instance")
+        }
+        let handle = app.as_raw_handle();
+        let cpu = || {
+            let (mut a, mut b, mut k, mut u) = (zeroed(), zeroed(), zeroed(), zeroed());
+            assert_ne!(GetProcessTimes(handle, &mut a, &mut b, &mut k, &mut u), 0);
+            ft(k) + ft(u)
+        };
+        let t = Instant::now();
+        let start = cpu();
+        thread::sleep(Duration::from_secs(12));
+        let pct = (cpu() - start) as f64
+            / 100000.
+            / t.elapsed().as_secs_f64()
+            / std::thread::available_parallelism().unwrap().get() as f64;
+        let mut mem: PROCESS_MEMORY_COUNTERS_EX = zeroed();
+        let n = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let ok = GetProcessMemoryInfo(
+            handle,
+            (&mut mem as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+            n,
+        );
+        PostMessageW(w, ACT, 62, 0);
+        if WaitForSingleObject(handle, 5000) != WAIT_OBJECT_0 {
+            let _ = app.kill();
+            panic!("exit timeout")
+        }
+        assert_ne!(ok, 0);
+        std::fs::write(
+            dir.join("idle.txt"),
+            format!(
+                "12s CPU {pct:.4}% normalized, WS {:.2} MiB, private commit {:.2} MiB",
+                mem.WorkingSetSize as f64 / 1048576.,
+                mem.PrivateUsage as f64 / 1048576.
+            ),
+        )
+        .unwrap();
     }
 }

@@ -19,28 +19,43 @@ pub fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
         bottom: y + h,
     }
 }
+struct Fonts(std::collections::HashMap<i32, HFONT>);
+impl Drop for Fonts {
+    fn drop(&mut self) {
+        for f in self.0.values() {
+            unsafe {
+                DeleteObject(*f);
+            }
+        }
+    }
+}
+thread_local! {static FONTS:RefCell<Fonts>=RefCell::new(Fonts(Default::default()));}
 pub unsafe fn fill(dc: HDC, r: RECT, c: u32) {
-    let b = CreateSolidBrush(rgb(c));
+    let b = GetStockObject(DC_BRUSH);
+    SetDCBrushColor(dc, rgb(c));
     FillRect(dc, &r, b);
-    DeleteObject(b);
 }
 unsafe fn txt(dc: HDC, mut r: RECT, s: &str, sz: i32, c: u32, align: u32) {
-    let f = CreateFontW(
-        -sz,
-        0,
-        0,
-        0,
-        if sz >= 16 { 600 } else { 500 },
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        5,
-        0,
-        wide("Microsoft YaHei UI").as_ptr(),
-    );
+    let f = FONTS.with(|fonts| {
+        *fonts.borrow_mut().0.entry(sz).or_insert_with(|| {
+            CreateFontW(
+                -sz,
+                0,
+                0,
+                0,
+                if sz >= 16 { 600 } else { 500 },
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                5,
+                0,
+                wide("Microsoft YaHei UI").as_ptr(),
+            )
+        })
+    });
     let old = SelectObject(dc, f);
     SetBkMode(dc, 1);
     SetTextColor(dc, rgb(c));
@@ -53,10 +68,26 @@ unsafe fn txt(dc: HDC, mut r: RECT, s: &str, sz: i32, c: u32, align: u32) {
         align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
     );
     SelectObject(dc, old);
-    DeleteObject(f);
 }
 unsafe fn label(dc: HDC, x: i32, y: i32, w: i32, s: &str, sz: i32, c: u32) {
     txt(dc, rect(x, y, w, 28), s, sz, c, DT_LEFT)
+}
+fn tag_width(i: usize) -> i32 {
+    if i == 1 {
+        64
+    } else {
+        SHORT[i].len() as i32 * 5 + 15
+    }
+}
+fn field_width(i: usize) -> i32 {
+    match i {
+        0 => 52,
+        1 => 60,
+        2 | 6 | 12 => 54,
+        3 | 7 | 15 => 69,
+        13 | 14 | 20 => 89,
+        _ => 82,
+    }
 }
 fn bar_parts(c: &Config, d: &[String]) -> Vec<(usize, String, i32, bool)> {
     let mut v = vec![];
@@ -76,21 +107,9 @@ fn bar_parts(c: &Config, d: &[String]) -> Vec<(usize, String, i32, bool)> {
             }
             let t = SHORT[i];
             if !t.is_empty() {
-                v.push((
-                    g,
-                    t.into(),
-                    if i == 1 { 64 } else { t.len() as i32 * 5 + 15 },
-                    true,
-                ));
+                v.push((g, t.into(), tag_width(i), true));
             }
-            let size = match i {
-                0 => 52,
-                1 => 60,
-                2 | 6 | 12 => 54,
-                3 | 7 | 15 => 69,
-                13 | 14 => 89,
-                _ => 82,
-            };
+            let size = field_width(i);
             v.push((
                 g,
                 if d[i] == "—" && t.is_empty() {
@@ -111,9 +130,41 @@ fn bar_parts(c: &Config, d: &[String]) -> Vec<(usize, String, i32, bool)> {
     }
     v
 }
+#[test]
+fn geometry() {
+    let mut c = Config::default();
+    let d = vec!["—".into(); 21];
+    for j in 0..=21 {
+        c.fields = std::array::from_fn(|i| i < j);
+        assert_eq!(
+            dimensions(&c, &d).0,
+            20 + bar_parts(&c, &d).iter().map(|p| p.2).sum::<i32>()
+        );
+    }
+}
 fn dimensions(c: &Config, d: &[String]) -> (i32, i32) {
-    let parts = bar_parts(c, d);
-    ((parts.iter().map(|p| p.2).sum::<i32>() + 20), 38)
+    let _ = d;
+    let mut w = 20;
+    for (g, (_, ids)) in GROUPS.iter().enumerate() {
+        if !ids.iter().any(|&i| c.fields[i]) {
+            continue;
+        }
+        if w > 20 {
+            w += 18
+        }
+        if (1..=3).contains(&g) {
+            w += 46
+        }
+        for &i in *ids {
+            if c.fields[i] {
+                w += field_width(i);
+                if !SHORT[i].is_empty() {
+                    w += tag_width(i)
+                }
+            }
+        }
+    }
+    (w, 38)
 }
 pub fn bar_size(c: &Config, d: &[String], width: i32) -> (i32, i32) {
     let (w, h) = dimensions(c, d);
@@ -178,7 +229,7 @@ impl App {
         let c = &self.cfg;
         fill(dc, rect(0, 0, W, H), BG);
         label(dc, 26, 18, 154, "Pulse HUD", 25, TEXT);
-        label(dc, 177, 21, 88, "2.3.0", 14, ACC);
+        label(dc, 174, 21, 141, "3.0.0", 14, ACC);
         fill(dc, rect(24, 64, 992, 1), 0x29384c);
         let on = c.enabled;
         let auto = c.auto;
@@ -332,9 +383,10 @@ impl App {
                 let y = 322 + g as i32 * 55;
                 label(dc, 24, y + 9, 81, title, 16, COLORS[g]);
                 for (j, &i) in ids.iter().enumerate() {
-                    let x = 105 + j as i32 * 153;
+                    let stride = 918 / ids.len().max(6) as i32;
+                    let x = 105 + j as i32 * stride;
                     let active = self.cfg.fields[i];
-                    let r = rect(x, y, 146, 48);
+                    let r = rect(x, y, stride - 7, 48);
                     self.hits.push((r, i));
                     fill(dc, r, if active { PANEL } else { 0x121c28 });
                     fill(
@@ -355,14 +407,14 @@ impl App {
                         dc,
                         x + 11,
                         y + 17,
-                        127,
+                        stride - 24,
                         &self.data[i],
                         16,
                         if active { TEXT } else { MUTED },
                     );
                     txt(
                         dc,
-                        rect(x + 116, y, 24, 26),
+                        rect(x + stride - 37, y, 24, 26),
                         if active { "●" } else { "○" },
                         12,
                         if active { COLORS[g] } else { MUTED },
@@ -377,24 +429,58 @@ impl App {
             dc,
             24,
             611,
-            650,
+            660,
             &self.status,
             14,
             if paused { MUTED } else { ACC },
         );
-        label(
+        let mode = ["标准", "低功耗", "轻量"][self.cfg.mode];
+        let g = self.cfg.gpu;
+        let gpu = if g == 0 {
+            "GPU 自动".to_owned()
+        } else {
+            format!(
+                "{} · PCI {}",
+                match g >> 40 {
+                    0x10de => "NV",
+                    0x1002 => "AMD",
+                    0x8086 => "Intel",
+                    _ => "GPU",
+                },
+                (g >> 8) & 255
+            )
+        };
+        self.button(
             dc,
-            24,
-            634,
-            660,
-            if self.saved {
-                "关闭窗口后驻留托盘     ·     Ctrl + Alt + F8 显隐     F9 位置     F10 退出"
-            } else {
-                "配置保存失败，请检查本地目录权限。"
-            },
-            12,
-            MUTED,
+            82,
+            rect(24, 638, 132, 25),
+            &format!("模式 · {mode}"),
+            false,
         );
+        self.button(dc, 83, rect(164, 638, 124, 25), &gpu, false);
+        self.button(
+            dc,
+            84,
+            rect(296, 638, 116, 25),
+            if self.updates.downloading() {
+                "取消下载"
+            } else if self.updates.pending.is_some() {
+                "检查中…"
+            } else {
+                "检查更新"
+            },
+            false,
+        );
+        self.button(
+            dc,
+            85,
+            rect(420, 638, 142, 25),
+            "启动检查更新",
+            self.cfg.updates,
+        );
+        if !self.saved {
+            label(dc, 570, 635, 125, "配置保存失败", 13, 0xff9866);
+        }
         self.button(
             dc,
             60,
@@ -410,7 +496,7 @@ impl App {
         self.button(dc, 62, rect(930, 615, 86, 35), "退出", false);
     }
     unsafe fn draw_report(&mut self, dc: HDC) {
-        let n = self.history.rows.len();
+        let n = self.history.len();
         let i = self.history.index;
         if self.history.managing {
             let page = self.history.page;
@@ -427,13 +513,18 @@ impl App {
             if n > 0 {
                 self.button(dc, 205, rect(888, 82, 128, 36), "清空全部", false);
             }
+            let rows = self.history.rows(page * 8, 8);
             for j in 0..8 {
                 let k = page * 8 + j;
                 if k >= n {
                     break;
                 }
                 let y = 133 + j as i32 * 49;
-                let mut parts = self.history.rows[k].split('\t');
+                let Some(row) = rows.get(j).filter(|s| !s.is_empty()) else {
+                    self.history.failed = true;
+                    continue;
+                };
+                let mut parts = row.split('\t');
                 let title = parts.next().unwrap();
                 let fps = parts.next().unwrap();
                 fill(dc, rect(24, y, 992, 43), PANEL);
@@ -501,7 +592,20 @@ impl App {
         label(dc, 644, 86, 116, &format!("{} / {}", i + 1, n), 16, MUTED);
         self.button(dc, 36, rect(778, 84, 110, 36), "较新一局", i > 0);
         self.button(dc, 37, rect(900, 84, 116, 36), "较早一局", i + 1 < n);
-        let v: Vec<_> = self.history.rows[i].split('\t').collect();
+        let rows = self.history.rows(i, 1);
+        let Some(row) = rows.first().filter(|s| !s.is_empty()) else {
+            label(
+                dc,
+                26,
+                146,
+                900,
+                "记录读取失败，请检查 Records 文件夹",
+                17,
+                MUTED,
+            );
+            return;
+        };
+        let v: Vec<_> = row.split('\t').collect();
         label(dc, 26, 130, 988, v[0], 17, ACC);
         for (j, title) in report::LABELS.iter().enumerate() {
             let x = 24 + 251 * (j % 4) as i32;

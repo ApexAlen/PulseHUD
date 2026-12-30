@@ -10,12 +10,12 @@ pub const POS: [&str; 6] = [
 ];
 pub const GROUPS: [(&str, &[usize]); 5] = [
     ("FPS", &[0, 1]),
-    ("GPU", &[2, 3, 4, 5, 15, 16]),
+    ("GPU", &[2, 3, 4, 5, 15, 16, 19]),
     ("CPU", &[6, 7, 8, 9, 17]),
-    ("RAM", &[10, 11, 12, 18]),
+    ("RAM", &[10, 11, 12, 18, 20]),
     ("时间", &[13, 14]),
 ];
-pub const LABELS: [&str; 19] = [
+pub const LABELS: [&str; 21] = [
     "帧率",
     "1% Low",
     "使用率",
@@ -33,19 +33,24 @@ pub const LABELS: [&str; 19] = [
     "系统时间",
     "热点温度",
     "显存频率",
-    "PPT 功耗",
+    "封装功耗",
     "内存时钟",
+    "显卡功耗",
+    "专用显存",
 ];
-pub const SHORT: [&str; 19] = [
+pub const SHORT: [&str; 21] = [
     "FPS", "1% LOW", "", "", "", "", "", "", "", "", "已用", "总量", "", "运行", "时间", "热点",
-    "显存", "PPT", "MCLK",
+    "显存", "CPU W", "MCLK", "GPU W", "VRAM",
 ];
 pub struct Config {
     pub rate: usize,
+    pub mode: usize,
+    pub gpu: usize,
+    pub updates: bool,
     pub pos: usize,
     pub auto: bool,
     pub enabled: bool,
-    pub fields: [bool; 19],
+    pub fields: [bool; 21],
     pub style: usize,
     pub size: usize,
     pub alpha: usize,
@@ -55,6 +60,9 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             rate: 2,
+            mode: 0,
+            gpu: 0,
+            updates: false,
             pos: 0,
             auto: true,
             enabled: true,
@@ -77,7 +85,8 @@ impl Config {
             .join(name)
     }
     pub fn load() -> Self {
-        let data = fs::read_to_string(Self::path("pulse2.ini"))
+        let data = fs::read_to_string(Self::path("pulse3.ini"))
+            .or_else(|_| fs::read_to_string(Self::path("pulse2.ini")))
             .or_else(|_| fs::read_to_string(Self::path("rules.ini")))
             .unwrap_or_default();
         Self::parse(&data)
@@ -101,12 +110,18 @@ impl Config {
         for l in lines {
             if let Some(v) = l.strip_prefix('@') {
                 let mut p = v.split(',');
-                for (i, b) in p.next().unwrap_or("").bytes().take(19).enumerate() {
+                for (i, b) in p.next().unwrap_or("").bytes().take(21).enumerate() {
                     s.fields[i] = b == b'1'
                 }
                 s.style = index(p.next(), 3, 0);
                 s.size = index(p.next(), 4, 1);
                 s.alpha = index(p.next(), 4, 2);
+                s.mode = index(p.next(), 3, 0);
+                s.gpu = index(p.next(), usize::MAX, 0);
+                if s.gpu < 193 {
+                    s.gpu = 0;
+                }
+                s.updates = p.next() == Some("true");
             } else if l.starts_with(['+', '-']) && l.to_lowercase().ends_with(".exe") {
                 s.rules[l.starts_with('+') as usize].insert(l[1..].to_lowercase());
             }
@@ -115,7 +130,7 @@ impl Config {
     }
     fn encode(&self) -> String {
         let mut s = format!(
-            "{}\n{}\n{}\n{}\n@{},{},{},{}\n",
+            "{}\n{}\n{}\n{}\n@{},{},{},{},{},{},{}\n",
             self.rate,
             self.pos,
             self.auto,
@@ -126,7 +141,10 @@ impl Config {
                 .collect::<String>(),
             self.style,
             self.size,
-            self.alpha
+            self.alpha,
+            self.mode,
+            self.gpu,
+            self.updates
         );
         for (i, set) in self.rules.iter().enumerate() {
             for n in set {
@@ -136,7 +154,7 @@ impl Config {
         s
     }
     pub fn save(&self) -> bool {
-        let p = Self::path("pulse2.ini");
+        let p = Self::path("pulse3.ini");
         let t = p.with_extension("tmp");
         fs::create_dir_all(p.parent().unwrap())
             .and_then(|_| fs::write(&t, self.encode()))
@@ -189,7 +207,7 @@ fn migrate() {
     assert!(!s.game("abc.exe", "", true, true) && s.game("d.exe", "", false, false));
     assert_eq!(s.offset(200, 100, 80, 30), (120, 70));
     assert!(!s.fields[18]);
-    for i in 0..19 {
+    for i in 0..21 {
         s.fields.fill(false);
         s.fields[i] = true;
         assert_eq!(Config::parse(&s.encode()).fields, s.fields);

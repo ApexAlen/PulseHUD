@@ -11,3 +11,12 @@ rules.ini
 target/
 Records/
 *.tmp
+
+*.dpapi
+*.priv
+*.p8
+*.pkcs8
+*.phu
+keys/
+Updates/
+installer/deps/

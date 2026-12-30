@@ -1,8 +1,8 @@
 1 ICON "assets/PulseHUD.ico"
 1 24 "assets/pulse.manifest"
 1 VERSIONINFO
-FILEVERSION 2,3,0,0
-PRODUCTVERSION 2,3,0,0
+FILEVERSION 3,0,0,3
+PRODUCTVERSION 3,0,0,3
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -12,11 +12,11 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "Pulse HUD contributors"
    VALUE "FileDescription", "Pulse HUD - Game Performance Monitor"
-   VALUE "FileVersion", "2.3.0.0"
+   VALUE "FileVersion", "3.0.0.3"
    VALUE "InternalName", "PulseHUD"
    VALUE "OriginalFilename", "PulseHUD.exe"
    VALUE "ProductName", "Pulse HUD"
-   VALUE "ProductVersion", "2.3.0"
+   VALUE "ProductVersion", "3.0.0"
   END
  END
  BLOCK "VarFileInfo"
@@ -24,6 +24,9 @@ BEGIN
   VALUE "Translation", 0x409, 1200
  END
 END
+
+
+
 
 
 
