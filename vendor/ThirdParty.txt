@@ -1,4 +1,4 @@
-Pulse HUD 3.0.0 third-party components
+Pulse HUD 3.0.1 third-party components
 RyzenSMU.bin from https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/master/Resources/PawnIo
 PawnIO modules https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.11
 See PawnIO-LGPL.txt and accompanying PawnIO.Modules-0.2.11.zip. The module is embedded at build time. Replace vendor/RyzenSMU.bin and rebuild using the supplied source to relink it. The driver requires a supported module. Replacement, modification and reverse engineering for debugging modifications to LGPL components are permitted under the applicable license. PawnIO driver is separate.

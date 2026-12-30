@@ -1,18 +1,22 @@
-# Pulse HUD 3.0.0
+﻿# Pulse HUD 3.0.1
 
 在游戏顶部查看 FPS、1% Low、CPU、GPU 和内存数据。切换窗口后继续跟踪同一个游戏，游戏退出时自动生成本局报告。适用于 Windows 10 2004 及以上版本和 Windows 11 x64。
 
-[下载安装包](https://github.com/ApexAlen/PulseHUD/releases/download/v3.0.0/PulseHUD-3.0.0-Setup-x64.exe) · [便携版](https://github.com/ApexAlen/PulseHUD/releases/download/v3.0.0/PulseHUD-3.0.0-Portable.zip) · [发布说明与校验文件](https://github.com/ApexAlen/PulseHUD/releases/tag/v3.0.0) · [更新记录](CHANGELOG.md)
+[下载安装包](https://github.com/ApexAlen/PulseHUD/releases/download/v3.0.1/PulseHUD-3.0.1-Setup-x64.exe) · [发布说明与校验文件](https://github.com/ApexAlen/PulseHUD/releases/tag/v3.0.1) · [更新记录](CHANGELOG.md)
 
 > [!IMPORTANT]
 > 使用、修改或分发前请阅读 [许可协议 2.0](LICENSE)。本项目源码公开，禁止未经授权的商业用途。Anthropic 及协议第四条列明的关联机构、个人与用户不获授权，包括私人使用。禁止交给 Claude、Claude Code 等指定系统处理。二次开发与各级再分发须遵守相同条款。
 
-![Pulse HUD 3.0.0 主界面](docs/control.png)
+![Pulse HUD 3.0.1 主界面](docs/control.png)
+
+## 安装要求
+
+从 3.0.1 起必须运行 Setup-x64.exe 完成安装。主程序启动时会检查本机安装登记和程序路径，请从开始菜单启动。已安装 3.0.0 的用户可以在程序内更新。此前从压缩包运行的用户请先退出程序并备份 Records，再使用安装包并在首次启动前迁移记录。请勿覆盖已有的历史数据库。
 
 ## 第一次使用
 
-1. 推荐下载 Setup-x64.exe，结束游戏后运行。安装器会尝试关闭目标目录的旧程序，可直接升级 2.3.0。主程序和安装器使用自签名证书，Windows 可能显示未知发布者。请从本仓库 Releases 下载并核对 SHA-256。
-2. 默认安装或复用 PawnIO 驱动，以读取受支持的 CPU 温度和功耗。安装包已包含驱动，可离线使用。便携版请先解压到受信任、仅管理员可写的独立目录。便携版不会安装驱动。
+1. 推荐下载 Setup-x64.exe，结束游戏后运行。安装器会尝试关闭目标目录的旧程序，可直接升级 2.3.0 或 3.0.0。主程序和安装器使用自签名证书，Windows 可能显示未知发布者。请从本仓库 Releases 下载并核对 SHA-256。
+2. 默认安装或复用 PawnIO 驱动，以读取受支持的 CPU 温度和功耗。安装包已包含驱动，可离线使用。
 3. 以管理员身份运行 PulseHUD.exe，在「监控与显示」点击指标卡片即可开关。21 项指标可独立选择，顶部可预览位置、主题、缩放和透明度。建议从 500 ms 开始，可选 100、250、500、1000、2000 ms。
 4. 使用无边框全屏启动游戏。若未识别，请在「游戏规则」指定实际游戏 EXE；排除名单可阻止指定进程显示监控条。多显卡自动匹配不成功时请在开局前手选显卡。
 5. 保持 Pulse HUD 在后台运行。游戏退出后进入「性能统计」查看报告。历史不会按数量自动清理，可在记录管理中删除。主界面可开启开机自启动。
@@ -31,7 +35,7 @@ Rust 原生主程序内置帧采集和硬件适配，无须另开 PresentMon 或
 
 检查更新读取 ApexAlen/PulseHUD 的 GitHub 最新正式版。启动检查默认关闭。确认下载后，校验大小、SHA-256、内置公钥签名、版本和架构。下载期间可取消。缺少签名更新附件或摘要时只提供发布页。再次确认后退出，更新助手仅替换主程序。启动失败或 20 秒内未检测到响应窗口时尝试恢复上一版。断电、助手被终止及稍后发生的崩溃不在自动恢复范围内。必要时退出应用，将 PulseHUD.exe.previous 复制回 PulseHUD.exe 或重新安装。涉及驱动或数据库迁移的版本应使用安装包。
 
-配置保存在 %LOCALAPPDATA%\PulseHUD\pulse3.ini，首次读取旧配置。游戏历史保存在 EXE 旁的 Records\history.sqlite3。首次建库可导入同目录 sessions.tsv 或旧版 LocalAppData 报告。迁移保留原 TSV。独立目录如需旧版安装目录的记录，请在首次运行前把原 Records\sessions.tsv 复制到新目录的 Records 中。新库不会自动清理，记录管理删除新库中的记录，不会修改旧备份。便携版迁移前先正常退出再复制 Records。多个版本请勿同时开启自启动。
+配置保存在 %LOCALAPPDATA%\PulseHUD\pulse3.ini，首次读取旧配置。游戏历史保存在 EXE 旁的 Records\history.sqlite3。首次建库可导入同目录 sessions.tsv 或旧版 LocalAppData 报告。迁移保留原 TSV。独立目录如需旧版安装目录的记录，请在首次运行前把原 Records\sessions.tsv 复制到新目录的 Records 中。新库不会自动清理，记录管理删除新库中的记录，不会修改旧备份。多个版本请勿同时开启自启动。
 
 ## 统计口径与边界
 

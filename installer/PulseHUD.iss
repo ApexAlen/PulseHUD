@@ -1,4 +1,4 @@
-#define Ver "3.0.0"
+#define Ver "3.0.1"
 [Setup]
 LicenseFile=..\LICENSE
 SetupIconFile=..\assets\PulseHUD.ico
@@ -6,8 +6,8 @@ AppId={{3C54AAAE-A91C-4935-B0C6-1C1783CE6C6B}
 AppName=Pulse HUD
 AppVersion={#Ver}
 AppPublisher=Pulse HUD contributors
-VersionInfoVersion=3.0.0.3
-VersionInfoProductVersion=3.0.0.3
+VersionInfoVersion=3.0.1.2
+VersionInfoProductVersion=3.0.1.0
 VersionInfoCompany=Pulse HUD contributors
 VersionInfoDescription=Pulse HUD 游戏性能监控安装程序
 DefaultDirName={autopf}\Pulse HUD
@@ -42,7 +42,7 @@ Source: "..\docs\使用说明.txt"; DestDir: "{app}"
 Name: "{autoprograms}\Pulse HUD"; Filename: "{app}\PulseHUD.exe"
 Name: "{autodesktop}\Pulse HUD"; Filename: "{app}\PulseHUD.exe"; Tasks: desktopicon
 [Run]
-Filename: "{app}\PulseHUD.exe"; Description: "运行 Pulse HUD"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\PulseHUD.exe"; Description: "运行 Pulse HUD"; Flags: nowait postinstall runascurrentuser skipifsilent unchecked
 
 
 

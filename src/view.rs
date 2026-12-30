@@ -19,6 +19,77 @@ pub fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
         bottom: y + h,
     }
 }
+// Paint once per state. The cached 32-bit DIB includes the surrounding panel color.
+const SW: usize = 46;
+const SH: usize = 24;
+fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0., 1.);
+    let channel = |shift: u32| {
+        let x = ((a >> shift) & 255) as f32;
+        let y = ((b >> shift) & 255) as f32;
+        (x + (y - x) * t).round() as u32
+    };
+    channel(16) << 16 | channel(8) << 8 | channel(0)
+}
+fn switch_pixels(state: usize) -> [u32; SW * SH] {
+    let (rim, top, bottom) = match state {
+        1 => (0x8af4d4, 0x65e9c3, 0x41cda5),
+        2 => (0x465a72, 0x26364b, 0x1c2a3b),
+        3 => (0x976846, 0x382b24, 0x2b231f),
+        _ => (0x53667e, 0x34465c, 0x29394d),
+    };
+    std::array::from_fn(|i| {
+        let x = (i % SW) as f32 + 0.5;
+        let y = (i / SW) as f32 + 0.5 - 12.;
+        let dist = (x - x.clamp(12., 34.)).hypot(y);
+        let mut c = blend(BG, rim, 11.5 - dist);
+        c = blend(c, blend(top, bottom, (y + 10.) / 20.), 10.5 - dist);
+        if state >= 2 {
+            for p in [16., 23., 30.] {
+                c = blend(
+                    c,
+                    if state == 2 { MUTED } else { 0xffbf82 },
+                    2. - (x - p).hypot(y),
+                );
+            }
+        } else {
+            let dx = x - if state == 1 { 34. } else { 12. };
+            c = blend(c, 0x071421, (10. - dx.hypot(y - 0.8)).clamp(0., 1.) * 0.28);
+            let knob = blend(
+                0xffffff,
+                if state == 1 { 0xedfff9 } else { 0xdbe6f5 },
+                (y + 8.) / 16.,
+            );
+            c = blend(c, knob, 8.5 - dx.hypot(y));
+        }
+        c
+    })
+}
+unsafe fn startup_switch(dc: HDC, state: usize) {
+    static CACHE: [std::sync::OnceLock<[u32; SW * SH]>; 4] =
+        [const { std::sync::OnceLock::new() }; 4];
+    let px = CACHE[state].get_or_init(|| switch_pixels(state));
+    let mut info: BITMAPINFO = zeroed();
+    info.bmiHeader.biSize = 40;
+    info.bmiHeader.biWidth = SW as i32;
+    info.bmiHeader.biHeight = -(SH as i32);
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    SetDIBitsToDevice(
+        dc,
+        581,
+        282,
+        SW as u32,
+        SH as u32,
+        0,
+        0,
+        0,
+        SH as u32,
+        px.as_ptr().cast(),
+        &info,
+        DIB_RGB_COLORS,
+    );
+}
 struct Fonts(std::collections::HashMap<i32, HFONT>);
 impl Drop for Fonts {
     fn drop(&mut self) {
@@ -229,7 +300,7 @@ impl App {
         let c = &self.cfg;
         fill(dc, rect(0, 0, W, H), BG);
         label(dc, 26, 18, 154, "Pulse HUD", 25, TEXT);
-        label(dc, 174, 21, 141, "3.0.0", 14, ACC);
+        label(dc, 174, 21, 141, "3.0.1", 14, ACC);
         fill(dc, rect(24, 64, 992, 1), 0x29384c);
         let on = c.enabled;
         let auto = c.auto;
@@ -342,40 +413,18 @@ impl App {
                 MUTED,
             );
             let waiting = self.startup.pending.is_some();
-            let on = self.startup.enabled == Some(true);
-            self.hits.push((rect(422, 275, 218, 38), 80));
-            label(
-                dc,
-                430,
-                280,
-                150,
-                if waiting {
-                    "开机自启动 · …"
-                } else if self.startup.enabled.is_none() {
-                    "自启动 · 点击重试"
-                } else {
-                    "开机自启动"
-                },
-                15,
-                if on { ACC } else { TEXT },
-            );
-            let track = CreateRoundRectRgn(578, 282, 627, 307, 24, 24);
-            let brush = CreateSolidBrush(rgb(if waiting {
-                TILE
-            } else if on {
-                ACC
-            } else {
-                0x425168
-            }));
-            FillRgn(dc, track, brush);
-            DeleteObject(track);
-            DeleteObject(brush);
-            let left = if on { 605 } else { 581 };
-            let knob = CreateEllipticRgn(left, 285, left + 18, 303);
-            let brush = CreateSolidBrush(rgb(if on { BG } else { TEXT }));
-            FillRgn(dc, knob, brush);
-            DeleteObject(knob);
-            DeleteObject(brush);
+            let (state, caption, color) = match (waiting, self.startup.enabled) {
+                (true, _) => (2, "处理中", MUTED),
+                (_, None) => (3, "重试", 0xffbf82),
+                (_, Some(true)) => (1, "已开启", ACC),
+                (_, Some(false)) => (0, "已关闭", MUTED),
+            };
+            if !waiting {
+                self.hits.push((rect(422, 275, 218, 38), 80));
+            }
+            label(dc, 430, 280, 88, "开机自启动", 15, TEXT);
+            txt(dc, rect(515, 280, 54, 28), caption, 13, color, DT_RIGHT);
+            startup_switch(dc, state);
             for (i, s) in ["仅帧率", "默认", "全选", "全不选"].iter().enumerate() {
                 self.button(dc, 50 + i, rect(657 + i as i32 * 91, 277, 86, 33), s, false);
             }

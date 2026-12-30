@@ -163,7 +163,7 @@ unsafe fn tray(win: HWND, op: u32) {
     n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     n.hIcon = LoadIconW(GetModuleHandleW(null()), 1 as _);
     n.uCallbackMessage = TRAY;
-    let w = wide("Pulse HUD 3.0.0  ·  双击打开");
+    let w = wide("Pulse HUD 3.0.1  ·  双击打开");
     n.szTip[..w.len()].copy_from_slice(&w);
     Shell_NotifyIconW(op, &n);
 }
@@ -725,6 +725,72 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
     }
     DefWindowProcW(h, msg, w, l)
 }
+fn installed_at(exe: &std::path::Path, dir: &std::path::Path) -> bool {
+    if !dir.is_absolute() || !exe.is_absolute() {
+        return false;
+    }
+    match (exe.canonicalize(), dir.join("PulseHUD.exe").canonicalize()) {
+        (Ok(actual), Ok(expected)) => actual == expected && exe.file_name() == expected.file_name(),
+        _ => false,
+    }
+}
+fn installed() -> bool {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Registry::*;
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let key = wide(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{3C54AAAE-A91C-4935-B0C6-1C1783CE6C6B}_is1",
+    );
+    let mut buf = vec![0u16; 32768];
+    for field in ["InstallLocation", "Inno Setup: App Path"] {
+        let mut bytes = (buf.len() * 2) as u32;
+        let rc = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                wide(field).as_ptr(),
+                RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        if rc == 0 && bytes > 2 {
+            let dir = std::path::PathBuf::from(std::ffi::OsString::from_wide(
+                &buf[..bytes as usize / 2 - 1],
+            ));
+            return installed_at(&exe, &dir);
+        }
+    }
+    false
+}
+#[test]
+fn installed_path_only() {
+    let root = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(format!("install-check-{}", std::process::id()));
+    let app = root.join("app");
+    let copy = root.join("copied");
+    for dir in [&app, &copy] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("PulseHUD.exe"), b"test").unwrap();
+    }
+    assert!(installed_at(&app.join("PulseHUD.exe"), &app));
+    assert!(!installed_at(&copy.join("PulseHUD.exe"), &app));
+    assert!(!installed_at(
+        &copy.join("PulseHUD.exe"),
+        std::path::Path::new("")
+    ));
+    for dir in [&app, &copy] {
+        std::fs::remove_file(dir.join("PulseHUD.exe")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+    std::fs::remove_dir(root).unwrap();
+}
 fn main() {
     unsafe {
         let option = std::env::args().nth(1).unwrap_or_default();
@@ -742,6 +808,17 @@ fn main() {
             return;
         }
         let silent = option == "--tray";
+        if !installed() {
+            if !silent {
+                MessageBoxW(
+                    null_mut(),
+                    wide("请先使用 Pulse HUD 安装程序安装，随后从开始菜单启动。").as_ptr(),
+                    wide("Pulse HUD · 需要安装").as_ptr(),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+            }
+            std::process::exit(1);
+        }
         SetProcessDPIAware();
         let mutex = CreateMutexW(
             null(),
@@ -754,7 +831,7 @@ fn main() {
             }
             let existing = FindWindowW(
                 wide("PulseHUD2Native").as_ptr(),
-                wide("Pulse HUD 3.0.0  ·  本地性能监控").as_ptr(),
+                wide("Pulse HUD 3.0.1  ·  本地性能监控").as_ptr(),
             );
             if !existing.is_null() {
                 PostMessageW(existing, ACT, 63, 0);
@@ -786,7 +863,7 @@ fn main() {
         let win = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("Pulse HUD 3.0.0  ·  本地性能监控").as_ptr(),
+            wide("Pulse HUD 3.0.1  ·  本地性能监控").as_ptr(),
             style,
             (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
             ((GetSystemMetrics(SM_CYSCREEN) - h) / 2).max(0),
@@ -1021,32 +1098,38 @@ mod checks {
                 a.cfg.auto = true;
                 a.status = "界面预览   /   自启动开关示例".into();
             }
-            a.startup.enabled = Some(false);
-            a.draw(m);
-            GdiFlush();
-            let mut bytes = vec![66u8, 77];
-            for v in [
-                54 + W * H * 4,
-                0,
-                54,
-                40,
-                W,
-                H,
-                0x200001,
-                0,
-                W * H * 4,
-                0,
-                0,
-                0,
-                0,
+            for (enabled, name) in [
+                (Some(true), "preview-on"),
+                (None, "preview-retry"),
+                (Some(false), "preview"),
             ] {
-                bytes.extend(v.to_le_bytes())
+                a.startup.enabled = enabled;
+                a.draw(m);
+                GdiFlush();
+                let mut bytes = vec![66u8, 77];
+                for v in [
+                    54 + W * H * 4,
+                    0,
+                    54,
+                    40,
+                    W,
+                    H,
+                    0x200001,
+                    0,
+                    W * H * 4,
+                    0,
+                    0,
+                    0,
+                    0,
+                ] {
+                    bytes.extend(v.to_le_bytes())
+                }
+                bytes.extend_from_slice(std::slice::from_raw_parts(
+                    bits as *const u8,
+                    (W * H * 4) as usize,
+                ));
+                std::fs::write(format!("build/{name}.bmp"), bytes).unwrap();
             }
-            bytes.extend_from_slice(std::slice::from_raw_parts(
-                bits as *const u8,
-                (W * H * 4) as usize,
-            ));
-            std::fs::write("build/preview.bmp", bytes).unwrap();
             SelectObject(m, old);
             DeleteObject(bmp);
             DeleteDC(m);
@@ -1078,7 +1161,7 @@ fn tray_smoke() {
         thread::sleep(Duration::from_secs(3));
         let w = FindWindowW(
             wide("PulseHUD2Native").as_ptr(),
-            wide("Pulse HUD 3.0.0  ·  本地性能监控").as_ptr(),
+            wide("Pulse HUD 3.0.1  ·  本地性能监控").as_ptr(),
         );
         let mut pid = 0;
         GetWindowThreadProcessId(w, &mut pid);
